@@ -1,4 +1,4 @@
-# Love Trends — VAD + SCM Masked LM Scorer (OSF Replication)
+# Cultural MLM (OSF Replication)
 
 Self-contained replication package for the web app and inference backend.
 
@@ -28,8 +28,8 @@ Requires python3. On Debian/Ubuntu, the script will attempt to install python3-v
     ./run_replication.sh
 
 ## Option 2: Docker
-    docker build -t love-trends-replication .
-    docker run --rm -p 8090:8090 -e HF_HUB_DISABLE_XET=1 -v "$(pwd)/models:/app/models" love-trends-replication
+    docker build -t cultural-mlm-replication .
+    docker run --rm -p 8090:8090 -e HF_HUB_DISABLE_XET=1 -v "$(pwd)/models:/app/models" cultural-mlm-replication
 
 ## Usage
 Once started, open http://127.0.0.1:8090 in your browser. Press Ctrl+C in the terminal to stop the server.
