@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Love Trends — Masked LM VAD & SCM Scorer</title>
+<style>
+  :root { --bg: #0f1115; --card: #181b22; --border: #2a2f3a; --text: #e6e8ee; --muted: #9aa2b1; --accent: #5b8def; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); max-width: 1240px; margin: 2rem auto; padding: 0 1rem; line-height: 1.45; }
+  h1 { font-size: 1.25rem; margin-bottom: 1rem; font-weight: 600; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; overflow-x: auto; }
+  .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; margin-bottom: 0.75rem; }
+  label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; color: var(--muted); }
+  select, textarea, input[type="number"] { background: #101319; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.65rem; font-size: 0.92rem; font-family: inherit; }
+  textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 0.55rem 1rem; font-size: 0.9rem; font-weight: 500; cursor: pointer; }
+  button.secondary { background: #262b36; }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+  th, td { text-align: left; padding: 0.45rem 0.55rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td.sent { white-space: normal; min-width: 190px; }
+  th { color: var(--muted); font-weight: 500; }
+  .err { color: #ff7b7b; font-size: 0.9rem; margin-top: 0.5rem; }
+  .note { color: var(--muted); font-size: 0.82rem; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.2rem; width: min(460px, 92vw); max-height: 80vh; display: flex; flex-direction: column; gap: 0.85rem; }
+  .modal h2 { font-size: 1.05rem; margin: 0; font-weight: 600; }
+  .model-list { display: flex; flex-direction: column; gap: 0.45rem; overflow-y: auto; max-height: 50vh; padding: 0.25rem 0; }
+  .chk-row { display: flex; flex-direction: row; align-items: center; gap: 0.55rem; color: var(--text); font-size: 0.9rem; cursor: pointer; padding: 0.35rem 0.5rem; border-radius: 6px; background: #101319; border: 1px solid var(--border); }
+  .chk-row input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+</style>
+</head>
+<body>
+  <h1>Masked LM Aggregate VAD &amp; SCM (Nicolas et al., 2021) Scorer</h1>
+  <div class="panel">
+    <div class="row">
+      <label style="flex:1; min-width:220px;">
+        Model
+        <select id="modelSelect"></select>
+      </label>
+      <label>
+        Top-N Tokens
+        <input id="topN" type="number" value="50" min="5" max="500" style="width:90px;">
+      </label>
+      <button class="secondary" id="refreshBtn">Refresh Models</button>
+    </div>
+    <div class="row">
+      <label style="width:100%;">
+        Sentences (one [MASK] sentence per line)
+        <textarea id="sentences" rows="6" placeholder="Paste one sentence per line, each containing [MASK]">Love is [MASK].
+Power is [MASK].
+People are [MASK].</textarea>
+      </label>
+    </div>
+    <div class="row" style="margin-bottom:0;">
+      <button id="runBtn">Score Selected Model</button>
+      <button class="secondary" id="multiBtn">Score with Multiple Models</button>
+    </div>
+    <div id="status" class="err"></div>
+  </div>
+
+  <div id="resultPanel" class="panel" style="display:none;">
+    <div class="row" style="justify-content:space-between; align-items:center;">
+      <div class="note" id="metaNote"></div>
+      <button class="secondary" id="copyTsvBtn">Copy for Excel</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th>Sentence</th>
+          <th>Valence</th>
+          <th>Arousal</th>
+          <th>Dominance</th>
+          <th>Warmth</th>
+          <th>Competence</th>
+          <th>VAD Cov</th>
+          <th>VAD Mass</th>
+          <th>W Mass</th>
+          <th>C Mass</th>
+          <th>Top 3 Matched Tokens</th>
+        </tr>
+      </thead>
+      <tbody id="resBody"></tbody>
+    </table>
+  </div>
+
+  <div id="multiModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:0;">
+        <h2>Select Models to Score</h2>
+        <div style="display:flex; gap:0.4rem;">
+          <button type="button" class="secondary" id="selAllBtn" style="padding:0.3rem 0.6rem; font-size:0.8rem;">All</button>
+          <button type="button" class="secondary" id="selNoneBtn" style="padding:0.3rem 0.6rem; font-size:0.8rem;">None</button>
+        </div>
+      </div>
+      <div id="modelCheckboxes" class="model-list"></div>
+      <div class="row" style="justify-content:flex-end; margin-bottom:0;">
+        <button type="button" class="secondary" id="cancelMultiBtn">Cancel</button>
+        <button type="button" id="runMultiBtn">Run Selected</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastTsv = '';
+let availableModels = [];
+
+const fmt = v => (v === null || v === undefined || v === '') ? '—' : v;
+const raw = v => (v === null || v === undefined) ? '' : v;
+
+async function loadModels() {
+  const res = await fetch('api/models');
+  const data = await res.json();
+  availableModels = data.models || [];
+  const sel = $('modelSelect');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  for (const m of availableModels) {
+    const opt = document.createElement('option');
+    opt.value = m; opt.textContent = m;
+    sel.appendChild(opt);
+  }
+  if (availableModels.includes(prev)) sel.value = prev;
+}
+
+function openMultiModal() {
+  const box = $('modelCheckboxes');
+  box.innerHTML = '';
+  for (const m of availableModels) {
+    const lbl = document.createElement('label');
+    lbl.className = 'chk-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = m;
+    cb.checked = true;
+    const span = document.createElement('span');
+    span.textContent = m;
+    lbl.appendChild(cb);
+    lbl.appendChild(span);
+    box.appendChild(lbl);
+  }
+  $('multiModal').style.display = 'flex';
+}
+
+async function queryModel(model, sentence, topN) {
+  const res = await fetch('api/score', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, sentence, top_n: topN })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'Request failed');
+  return data;
+}
+
+async function runBatch(models) {
+  if (!models.length) { $('status').textContent = 'Select at least one model.'; return; }
+  const lines = $('sentences').value.split(String.fromCharCode(10)).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) { $('status').textContent = 'Enter at least one sentence.'; return; }
+  const topN = parseInt($('topN').value || '50', 10);
+  const TAB = String.fromCharCode(9);
+  const NL = String.fromCharCode(10);
+  const rows = [];
+  const tsvLines = [[
+    'Model', 'Sentence', 'Top_N',
+    'Valence', 'Arousal', 'Dominance',
+    'Warmth', 'Competence',
+    'VAD_Coverage', 'VAD_Mass', 'Warmth_Mass', 'Competence_Mass',
+    'Top_3_Tokens'
+  ].join(TAB)];
+  const total = models.length * lines.length;
+  let done = 0;
+
+  $('status').textContent = '';
+  $('runBtn').disabled = true;
+  $('multiBtn').disabled = true;
+  try {
+    for (const m of models) {
+      for (const s of lines) {
+        done++;
+        $('status').textContent = `Scoring ${done} / ${total}...`;
+        const d = await queryModel(m, s, topN);
+        const a = d.aggregate || {};
+        const top3 = d.tokens.filter(t => t.in_vad || t.warmth !== null || t.competence !== null)
+          .slice(0, 3).map(t => `${t.word} (${(t.prob * 100).toFixed(1)}%)`).join(', ');
+        const covPct = a.coverage_ratio !== undefined ? `${(a.coverage_ratio * 100).toFixed(1)}%` : '—';
+        rows.push(`<tr>
+          <td>${m}</td>
+          <td class="sent">${s}</td>
+          <td>${fmt(a.valence)}</td>
+          <td>${fmt(a.arousal)}</td>
+          <td>${fmt(a.dominance)}</td>
+          <td>${fmt(a.warmth)}</td>
+          <td>${fmt(a.competence)}</td>
+          <td>${covPct}</td>
+          <td>${fmt(a.matched_mass)}</td>
+          <td>${fmt(a.warmth_mass)}</td>
+          <td>${fmt(a.competence_mass)}</td>
+          <td>${top3}</td>
+        </tr>`);
+        tsvLines.push([
+          m, s, topN,
+          raw(a.valence), raw(a.arousal), raw(a.dominance),
+          raw(a.warmth), raw(a.competence),
+          raw(a.coverage_ratio), raw(a.matched_mass), raw(a.warmth_mass), raw(a.competence_mass),
+          top3
+        ].join(TAB));
+      }
+    }
+    lastTsv = tsvLines.join(NL);
+    $('status').textContent = '';
+    $('resultPanel').style.display = 'block';
+    $('metaNote').textContent = `Scored ${lines.length} sentence(s) × ${models.length} model(s) | Top-N: ${topN}`;
+    $('resBody').innerHTML = rows.join('');
+  } catch (e) {
+    $('status').textContent = e.message;
+  } finally {
+    $('runBtn').disabled = false;
+    $('multiBtn').disabled = false;
+  }
+}
+
+$('runBtn').onclick = () => runBatch([$('modelSelect').value]);
+$('multiBtn').onclick = openMultiModal;
+$('cancelMultiBtn').onclick = () => { $('multiModal').style.display = 'none'; };
+$('multiModal').onclick = e => { if (e.target === $('multiModal')) $('multiModal').style.display = 'none'; };
+$('selAllBtn').onclick = () => $('modelCheckboxes').querySelectorAll('input').forEach(cb => cb.checked = true);
+$('selNoneBtn').onclick = () => $('modelCheckboxes').querySelectorAll('input').forEach(cb => cb.checked = false);
+$('runMultiBtn').onclick = () => {
+  const chosen = [...$('modelCheckboxes').querySelectorAll('input:checked')].map(cb => cb.value);
+  $('multiModal').style.display = 'none';
+  runBatch(chosen);
+};
+$('copyTsvBtn').onclick = async () => {
+  await navigator.clipboard.writeText(lastTsv);
+  const old = $('copyTsvBtn').textContent;
+  $('copyTsvBtn').textContent = 'Copied!';
+  setTimeout(() => { $('copyTsvBtn').textContent = old; }, 1500);
+};
+$('refreshBtn').onclick = loadModels;
+loadModels();
+</script>
+</body>
+</html>
